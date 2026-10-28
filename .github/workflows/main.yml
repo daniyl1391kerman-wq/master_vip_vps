@@ -29,7 +29,7 @@ jobs:
           VIDEO_URL = "https://www.aparat.com/v/p18035a"
           
           # حداکثر ۲۰ مرورگر همزمان برای جلوگیری از پر شدن حافظه و خطای TimeoutError
-          MAX_BROWSERS = 20 
+          MAX_BROWSERS = 0
           WATCH_DURATION = 2700  # ۴۵ دقیقه تماشا
 
           USER_AGENTS = [
