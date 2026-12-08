@@ -1,4 +1,5 @@
-name: Aparat Bot Runner
+
+name: Windows RDP Server
 
 on:
   workflow_dispatch:
@@ -9,115 +10,62 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: 1. Install Dependencies
+      - name: Configure Windows RDP
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip
-          pip install selenium
+          $Password = -join ((48..57) + (65..90) + (97..122) + (33..38) | Get-Random -Count 24 | ForEach-Object {[char]$_})
 
-      - name: 2. Create Optimized Aparat Bot Script
+          $SecurePassword = ConvertTo-SecureString $Password -AsPlainText -Force
+
+          Set-LocalUser -Name "runneradmin" -Password $SecurePassword
+
+          Set-ItemProperty `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
+            -Name "fDenyTSConnections" -Value 0
+
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+
+          Write-Host "================================"
+          Write-Host "WINDOWS RDP INFORMATION"
+          Write-Host "================================"
+          Write-Host "Username: runneradmin"
+          Write-Host "Password: $Password"
+          Write-Host "Port: 3389"
+          Write-Host "================================"
+
+      - name: Install Tailscale
+        shell: pwsh
+        env:
+          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
         run: |
-          $ScriptContent = @'
-          import time
-          import random
-          import sys
-          from threading import Thread, Lock
-          from selenium import webdriver
-          from selenium.webdriver.chrome.options import Options
+          if (!$env:TS_AUTHKEY) {
+            throw "TAILSCALE_AUTHKEY secret is missing"
+          }
 
-          sys.stdout.reconfigure(encoding='utf-8')
+          $Installer = "$env:TEMP\tailscale-setup.exe"
 
-          VIDEO_URL = "https://www.aparat.com/v/p18035a"
-          
-          # حداکثر ۲۰ مرورگر همزمان برای جلوگیری از پر شدن حافظه و خطای TimeoutError
-          MAX_BROWSERS = 0
-          WATCH_DURATION = 2700  # ۴۵ دقیقه تماشا
+          Invoke-WebRequest `
+            "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" `
+            -OutFile $Installer
 
-          USER_AGENTS = [
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/119.0",
-              "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-          ]
+          Start-Process $Installer -ArgumentList "/quiet" -Wait
 
-          active_browsers = 0
-          total_closed = 0
-          lock = Lock()
+          tailscale up --authkey="$env:TS_AUTHKEY" --hostname=github-windows-rdp
 
-          def print_status_log():
-              with lock:
-                  print(f"[LIVE LOG] Active Browsers: {active_browsers} | Total Successful Closed: {total_closed}", flush=True)
+          Start-Sleep -Seconds 10
 
-          def single_visitor(browser_id):
-              global active_browsers, total_closed
-              chrome_options = Options()
-              
-              chrome_options.add_argument("--headless=new") 
-              chrome_options.add_argument("--mute-audio")    
-              chrome_options.add_argument("--disable-gpu")   
-              chrome_options.add_argument("--no-sandbox")
-              chrome_options.add_argument("--disable-dev-shm-usage")
-              chrome_options.add_argument("--disable-extensions")
-              chrome_options.add_argument("--log-level=3")
-              chrome_options.add_argument("--disable-blink-features=AutomationControlled")
-              chrome_options.page_load_strategy = 'eager'
-              
-              prefs = {
-                  "profile.managed_default_content_settings.images": 2, 
-                  "profile.default_content_setting_values.notifications": 2
-              }
-              chrome_options.add_experimental_option("prefs", prefs)
-              chrome_options.add_argument(f"user-agent={random.choice(USER_AGENTS)}")
-              
-              driver = None
-              try:
-                  driver = webdriver.Chrome(options=chrome_options)
-                  driver.set_page_load_timeout(40)
-                  driver.get(VIDEO_URL)
-                  
-                  actual_watch = WATCH_DURATION + random.randint(10, 45)
-                  time.sleep(actual_watch)
-                  driver.delete_all_cookies()
-              except Exception:
-                  pass
-              finally:
-                  if driver:
-                      try:
-                          driver.quit()
-                      except:
-                          pass
-                  with lock:
-                      active_browsers -= 1
-                      total_closed += 1
-                  print_status_log()
+          $IP = tailscale ip -4
 
-          def main_manager():
-              global active_browsers
-              browser_count = 1
-              print("Aparat Bot Started. Running safely...\n", flush=True)
-              
-              while True:
-                  with lock:
-                      current_active = active_browsers
-                      
-                  if current_active < MAX_BROWSERS:
-                      with lock:
-                          active_browsers += 1
-                      
-                      t = Thread(target=single_visitor, args=(browser_count,))
-                      t.daemon = True
-                      t.start()
-                      
-                      browser_count += 1
-                      # ایجاد ساخت هر مرورگر با فاصله ۳.۵ ثانیه‌ای جهت جلوگیری از فشار شدید به CPU
-                      time.sleep(3.5)
-                  else:
-                      time.sleep(5)
+          Write-Host "================================"
+          Write-Host "RDP CONNECTION"
+          Write-Host "Address: $($IP):3389"
+          Write-Host "Username: runneradmin"
+          Write-Host "================================"
 
-          if __name__ == "__main__":
-              main_manager()
-          '@
-          Set-Content -Path "C:\aparat_bot.py" -Value $ScriptContent -Encoding UTF8
-
-      - name: 3. Run Aparat Bot
+      - name: Keep Runner Alive
+        shell: pwsh
         run: |
-          python "C:\aparat_bot.py"
+          while ($true) {
+            Start-Sleep -Seconds 60
+            Write-Host "RDP Server is running..."
+          }
